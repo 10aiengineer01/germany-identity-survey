@@ -1,0 +1,552 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Dashboard</title>
+    <link rel="stylesheet" href="{% static 'survey/styles.css' %}">
+</head>
+<body>
+<div class="container">
+    <div class="hero">
+        <h1>Admin Dashboard</h1>
+        <p>Overview of answers, basic charts, and a word cloud. Signed in as {{ request.user.username }}.</p>
+    </div>
+
+    {% if message %}
+        <div class="feedback">{{ message }}</div>
+    {% endif %}
+
+    <section class="card stack">
+        <div class="stack">
+            <div><strong>Total attempts:</strong> {{ totals.attempts }}</div>
+            <div><strong>Total answers:</strong> {{ totals.answers }}</div>
+        </div>
+        <div class="stack">
+            <h3>Demographics</h3>
+            <div class="stack">
+                <div>
+                    <div class="muted">Gender</div>
+                    <div class="control-row">
+                        {% for key, val in demographics.gender.items %}
+                            <div class="badge">{{ key }}: {{ val }}</div>
+                        {% empty %}
+                            <div class="muted">No data</div>
+                        {% endfor %}
+                    </div>
+                </div>
+                <div>
+                    <div class="muted">Migration background</div>
+                    <div class="control-row">
+                        {% for key, val in demographics.migration.items %}
+                            <div class="badge">{{ key }}: {{ val }}</div>
+                        {% empty %}
+                            <div class="muted">No data</div>
+                        {% endfor %}
+                    </div>
+                </div>
+                <div>
+                    <div class="muted">Age</div>
+                    <div class="control-row">
+                        {% for key, val in demographics.age.items %}
+                            <div class="badge">{{ key }}: {{ val }}</div>
+                        {% empty %}
+                            <div class="muted">No data</div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <section class="card stack">
+        <h2>Charts</h2>
+        {% if charts or word_cloud %}
+            <div class="stack">
+                <label class="control-row" style="align-items: center;">
+                    <span>Select question</span>
+                    <select id="chart-selector" style="flex:1;">
+                        {% if word_cloud %}
+                            <option value="word-cloud">1. Word cloud</option>
+                        {% endif %}
+                        {% for chart in charts %}
+                            {% if word_cloud %}
+                                <option value="{{ chart.question.id }}">{{ forloop.counter|add:1 }}. {{ chart.question.text }}</option>
+                            {% else %}
+                                <option value="{{ chart.question.id }}">{{ forloop.counter }}. {{ chart.question.text }}</option>
+                            {% endif %}
+                        {% endfor %}
+                    </select>
+                </label>
+                <div class="filter-panel">
+                    <div class="muted" style="font-size:13px;">Filter by demographics (all on by default)</div>
+                    <div id="chart-filters" class="filter-groups"></div>
+                    <div id="filter-share" class="filter-share muted"></div>
+                </div>
+                <div id="chart-container" class="stack">
+                    {% if word_cloud %}
+                        <div class="question chart-block" data-chart-id="word-cloud">
+                            <div class="question-header">
+                                <div class="question-title">Word cloud</div>
+                                <span class="badge">Open text</span>
+                            </div>
+                            <div class="chart-surface">
+                                <div id="plot-word-cloud" class="word-cloud"></div>
+                                <noscript>
+                                    <div style="display:flex; flex-wrap:wrap; gap:12px;">
+                                        {% for item in word_cloud %}
+                                            <span style="font-size: {{ item.size }}px; font-weight:700;">{{ item.word }} ({{ item.count }})</span>
+                                        {% endfor %}
+                                    </div>
+                                </noscript>
+                            </div>
+                        </div>
+                    {% endif %}
+                    {% for chart in charts %}
+                        <div class="question chart-block" data-chart-id="{{ chart.question.id }}"{% if word_cloud or not forloop.first %} style="display:none;"{% endif %}>
+                            <div class="question-header">
+                                <div class="question-title">{{ chart.question.order }}. {{ chart.question.text }}</div>
+                                <span class="badge">{{ chart.question.get_type_display }}</span>
+                            </div>
+                            <div class="chart-surface">
+                                <div id="plot-{{ chart.question.id }}" class="plot-area"></div>
+                                {% if chart.type == "scale" %}
+                                    <div class="muted" style="font-size:13px;">Average: {{ chart.avg|default:"-" }}</div>
+                                {% endif %}
+                            </div>
+                        </div>
+                    {% endfor %}
+                </div>
+            </div>
+            <script src="https://cdn.plot.ly/plotly-2.26.0.min.js"></script>
+            <script id="chart-data" type="application/json">{{ chart_data_json|safe }}</script>
+            <script>
+                (function() {
+                    const selector = document.getElementById('chart-selector');
+                    const blocks = document.querySelectorAll('.chart-block');
+                    if (!selector || blocks.length === 0) return;
+
+                    const filterOptions = {
+                        gender: [
+                            { value: 'female', label: 'weiblich' },
+                            { value: 'male', label: 'männlich' },
+                            { value: 'diverse', label: 'divers/anderes' },
+                        ],
+                        migration: [
+                            { value: 'with', label: 'ja' },
+                            { value: 'without', label: 'nein' },
+                        ],
+                        age: [
+                            { value: '0-16', label: '0-16' },
+                            { value: '17-25', label: '17-25' },
+                            { value: '26-35', label: '26-35' },
+                            { value: '36-45', label: '36-45' },
+                            { value: '46-55', label: '46-55' },
+                            { value: '56-70', label: '56-70' },
+                            { value: '71-80', label: '71-80' },
+                            { value: '80+', label: '80+' },
+                        ],
+                    };
+
+                    const activeFilters = {
+                        gender: new Set(filterOptions.gender.map((o) => o.value)),
+                        migration: new Set(filterOptions.migration.map((o) => o.value)),
+                        age: new Set(filterOptions.age.map((o) => o.value)),
+                    };
+
+                    const showChart = (id) => {
+                        blocks.forEach((el) => {
+                            el.style.display = el.dataset.chartId === id ? '' : 'none';
+                        });
+                        renderChart(id);
+                    };
+
+                    let chartData = {};
+                    try {
+                        const raw = document.getElementById('chart-data')?.textContent || '{}';
+                        chartData = JSON.parse(raw);
+                    } catch (e) {
+                        console.error('Chart data could not be parsed', e);
+                        chartData = {};
+                    }
+
+                    const filtersEl = document.getElementById('chart-filters');
+                    const renderFilters = () => {
+                        if (!filtersEl) return;
+                        filtersEl.innerHTML = '';
+                        Object.entries(filterOptions).forEach(([group, opts]) => {
+                            const row = document.createElement('div');
+                            row.className = 'filter-group';
+                            const label = document.createElement('div');
+                            label.className = 'filter-label';
+                            label.textContent = group === 'age' ? 'Age' : group === 'gender' ? 'Gender' : 'Migration';
+                            row.appendChild(label);
+                            opts.forEach((opt) => {
+                                const btn = document.createElement('button');
+                                btn.type = 'button';
+                                btn.className = 'filter-btn';
+                                btn.dataset.group = group;
+                                btn.dataset.value = opt.value;
+                                btn.textContent = opt.label;
+                                const updateState = () => {
+                                    const isOn = activeFilters[group].has(opt.value);
+                                    btn.classList.toggle('is-off', !isOn);
+                                };
+                                btn.addEventListener('click', () => {
+                                    const set = activeFilters[group];
+                                    if (set.has(opt.value)) {
+                                        set.delete(opt.value);
+                                        if (set.size === 0) {
+                                            set.add(opt.value); // keep at least one option active
+                                        }
+                                    } else {
+                                        set.add(opt.value);
+                                    }
+                                    updateState();
+                                    renderChart(selector.value);
+                                });
+                                updateState();
+                                row.appendChild(btn);
+                            });
+                            filtersEl.appendChild(row);
+                        });
+                    };
+                    renderFilters();
+
+                    const filterResponses = (responses) => {
+                        return (responses || []).filter((res) => {
+                            const dem = res.dem || {};
+                            return (
+                                activeFilters.gender.has(dem.gender) &&
+                                activeFilters.migration.has(dem.migration) &&
+                                activeFilters.age.has(dem.age)
+                            );
+                        });
+                    };
+
+                    const aggregateChoice = (responses, baseOrdering) => {
+                        const ordering = baseOrdering && baseOrdering.length ? baseOrdering : [];
+                        const counts = new Map(ordering.map((l) => [l, 0]));
+                        (responses || []).forEach((res) => {
+                            const label = res.label;
+                            if (!counts.has(label)) counts.set(label, 0);
+                            counts.set(label, counts.get(label) + 1);
+                        });
+                        const labels = Array.from(counts.keys());
+                        const countsArr = labels.map((l) => counts.get(l));
+                        const total = countsArr.reduce((a, b) => a + b, 0);
+                        const percents = countsArr.map((c) =>
+                            total ? (Math.round((c / total) * 1000) / 10).toFixed(1) : '0.0'
+                        );
+                        return { labels, counts: countsArr, percents, total };
+                    };
+
+                    const aggregateWords = (responses) => {
+                        const counts = new Map();
+                        (responses || []).forEach((res) => {
+                            const label = (res.label || '').trim();
+                            if (!label) return;
+                            counts.set(label, (counts.get(label) || 0) + 1);
+                        });
+                        const entries = Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+                        const max = Math.max(0, ...entries.map(([, v]) => v));
+                        const total = entries.reduce((sum, [, v]) => sum + v, 0);
+                        return { entries, max, total };
+                    };
+
+                    const renderWordCloud = (el, payload) => {
+                        el.innerHTML = '';
+                        const baseAgg = aggregateWords(payload.responses);
+                        const filteredAgg = aggregateWords(filterResponses(payload.responses));
+                        if (!baseAgg.entries.length) {
+                            el.textContent = 'No data available.';
+                            return;
+                        }
+                        const focusMax = filteredAgg.max || baseAgg.max || 1;
+                        const filteredMap = new Map(filteredAgg.entries);
+                        const clampSize = (size) => Math.max(12, Math.min(size, 44));
+                        baseAgg.entries.slice(0, 50).forEach(([word, baseCount]) => {
+                            const focusCount = filteredMap.get(word) || 0;
+                            const ghostSize = clampSize(14 + Math.round(((baseCount || 1) / (baseAgg.max || 1)) * 26));
+                            const focusSize = focusCount
+                                ? clampSize(14 + Math.round((focusCount / focusMax) * 26))
+                                : 0;
+                            const maxFont = Math.max(ghostSize, focusSize);
+                            const wrapper = document.createElement('span');
+                            wrapper.className = 'word-item';
+                            const estWidth = Math.max(54, Math.round(word.length * maxFont * 0.65));
+                            wrapper.style.minWidth = `${estWidth}px`;
+                            wrapper.style.height = `${maxFont + 28}px`;
+                            const ghost = document.createElement('span');
+                            ghost.className = 'word-layer word-ghost';
+                            ghost.style.fontSize = `${ghostSize}px`;
+                            ghost.textContent = word;
+                            wrapper.appendChild(ghost);
+                            if (focusCount > 0) {
+                                const focus = document.createElement('span');
+                                focus.className = 'word-layer word-focus';
+                                focus.style.fontSize = `${focusSize}px`;
+                                focus.textContent = word;
+                                wrapper.appendChild(focus);
+                            }
+                            const meta = document.createElement('div');
+                            meta.className = 'word-meta';
+                            meta.textContent = `${focusCount} / ${baseCount}`;
+                            wrapper.appendChild(meta);
+                            el.appendChild(wrapper);
+                        });
+                    };
+
+                    const aggregateScale = (responses, baseOrdering) => {
+                        const counts = new Map();
+                        const values = [];
+                        (responses || []).forEach((res) => {
+                            const v = Number(res.value ?? res.label);
+                            if (Number.isNaN(v)) return;
+                            counts.set(v, (counts.get(v) || 0) + 1);
+                            values.push(v);
+                        });
+                        let labels = Array.from(counts.keys()).sort((a, b) => a - b);
+                        if (!labels.length && baseOrdering && baseOrdering.length) {
+                            labels = baseOrdering.map((v) => Number(v)).sort((a, b) => a - b);
+                        }
+                        const countsArr = labels.map((v) => counts.get(v) || 0);
+                        const total = countsArr.reduce((a, b) => a + b, 0);
+                        const percents = countsArr.map((c) =>
+                            total ? (Math.round((c / total) * 1000) / 10).toFixed(1) : '0.0'
+                        );
+                        const avg =
+                            values.length > 0
+                                ? Number((values.reduce((a, b) => a + b, 0) / values.length).toFixed(2))
+                                : null;
+                        return { labels: labels.map(String), counts: countsArr, percents, total, avg };
+                    };
+
+                    const renderScale = (el, payload) => {
+                        el.innerHTML = '';
+                        const baseAgg = aggregateScale(payload.responses, payload.labels);
+                        const filteredAgg = aggregateScale(filterResponses(payload.responses), baseAgg.labels);
+                        if (!baseAgg.labels.length) {
+                            el.textContent = 'No scale data available.';
+                            return;
+                        }
+                        const values = baseAgg.labels.map((v) => Number(v));
+                        const min = Math.min(...values);
+                        const max = Math.max(...values);
+                        const range = max - min || 1;
+                        const wrapper = document.createElement('div');
+                        wrapper.className = 'scale-chart';
+                        const line = document.createElement('div');
+                        line.className = 'scale-line';
+                        wrapper.appendChild(line);
+
+                        const drawTicks = (agg, isGhost = false) => {
+                            agg.labels.forEach((label, idx) => {
+                                const valNum = Number(label);
+                                if (Number.isNaN(valNum)) return;
+                                const tick = document.createElement('div');
+                                tick.className = 'scale-tick';
+                                tick.style.left = `${((valNum - min) / range) * 100}%`;
+                                const marker = document.createElement('div');
+                                marker.className = 'scale-marker';
+                                if (isGhost) marker.classList.add('is-ghost');
+                                marker.textContent = label;
+                                marker.title = `${label}: ${agg.counts[idx] ?? 0} (${agg.percents[idx] ?? '0'}%)`;
+                                tick.appendChild(marker);
+                                const meta = document.createElement('div');
+                                meta.className = 'scale-chart-value';
+                                meta.textContent = `${agg.counts[idx] ?? 0} (${agg.percents[idx] ?? '0'}%)`;
+                                tick.appendChild(meta);
+                                wrapper.appendChild(tick);
+                            });
+                        };
+
+                        drawTicks(baseAgg, true);
+                        drawTicks(filteredAgg, false);
+
+                        const addAvg = (avgVal, isGhost = false) => {
+                            if (typeof avgVal !== 'number') return;
+                            const avgPos = ((avgVal - min) / range) * 100;
+                            const avgTag = document.createElement('div');
+                            avgTag.className = 'scale-avg';
+                            if (isGhost) avgTag.style.opacity = '0.45';
+                            avgTag.style.left = `${Math.min(100, Math.max(0, avgPos))}%`;
+                            avgTag.textContent = `Ø ${avgVal}`;
+                            wrapper.appendChild(avgTag);
+                        };
+
+                        addAvg(baseAgg.avg, true);
+                        addAvg(filteredAgg.avg, false);
+
+                        if (!filteredAgg.total) {
+                            const empty = document.createElement('div');
+                            empty.className = 'muted';
+                            empty.style.marginTop = '8px';
+                            empty.textContent = 'No answers for the current filter.';
+                            wrapper.appendChild(empty);
+                        }
+
+                        el.appendChild(wrapper);
+                    };
+
+                    const shareEl = document.getElementById('filter-share');
+                    const updateShare = (payload, filteredCount, totalCount) => {
+                        if (!shareEl) return;
+                        const total = totalCount || 0;
+                        const percent = total ? (Math.round((filteredCount / total) * 1000) / 10).toFixed(1) : '0.0';
+                        const label = payload?.title || 'Current question';
+                        shareEl.innerHTML = `<strong>Filter share</strong> ${filteredCount} / ${total} (${percent}%) · Base: ${label}`;
+                    };
+
+                    const renderChart = (id) => {
+                        const payload = chartData[id];
+                        if (!payload) return;
+                        const target = document.getElementById(`plot-${id}`);
+                        if (!target) return;
+
+                        const filteredResponses = filterResponses(payload.responses);
+
+                        if (payload.type === 'word') {
+                            const targetWord = document.getElementById('plot-word-cloud');
+                            if (!targetWord) return;
+                            renderWordCloud(targetWord, payload);
+                            updateShare(payload, filteredResponses.length, payload.responses.length);
+                            return;
+                        }
+
+                        if (payload.type === 'scale') {
+                            renderScale(target, payload);
+                            const filteredAggScale = aggregateScale(filteredResponses, payload.labels);
+                            const baseAggScale = aggregateScale(payload.responses, payload.labels);
+                            updateShare(payload, filteredAggScale.total, baseAggScale.total);
+                            return;
+                        }
+
+                        const baseAgg = aggregateChoice(payload.responses, payload.labels);
+                        const filteredAgg = aggregateChoice(filteredResponses, baseAgg.labels);
+                        updateShare(payload, filteredAgg.total, baseAgg.total);
+
+                        if (!window.Plotly) {
+                            renderFallback(target, filteredAgg, baseAgg);
+                            return;
+                        }
+
+                        const data = [
+                            {
+                                type: 'bar',
+                                x: baseAgg.labels,
+                                y: baseAgg.counts,
+                                marker: {
+                                    color: 'rgba(148, 163, 184, 0.45)',
+                                    line: { color: 'rgba(148, 163, 184, 0.8)', width: 1 },
+                                },
+                                text: baseAgg.percents.map((p, idx) => `${baseAgg.counts[idx]} (${p}%)`),
+                                textposition: 'none',
+                                hoverinfo: 'x+y+text',
+                                name: 'Total',
+                            },
+                            {
+                                type: 'bar',
+                                x: filteredAgg.labels,
+                                y: filteredAgg.counts,
+                                marker: {
+                                    color: 'rgba(56, 189, 248, 0.9)',
+                                    line: {color: 'rgba(14, 165, 233, 1)', width: 1},
+                                },
+                                text: filteredAgg.percents.map((p, idx) => `${filteredAgg.counts[idx]} (${p}%)`),
+                                textposition: 'auto',
+                                name: 'Filtered',
+                            },
+                        ];
+
+                        const maxY = Math.max(
+                            1,
+                            ...baseAgg.counts,
+                            ...filteredAgg.counts
+                        );
+
+                        const layout = {
+                            title: {text: payload.title, font: {size: 14}},
+                            barmode: 'overlay',
+                            margin: {l: 50, r: 20, t: 40, b: 80},
+                            height: 360,
+                            paper_bgcolor: 'rgba(0,0,0,0)',
+                            plot_bgcolor: 'rgba(0,0,0,0)',
+                            xaxis: {title: 'Answer option'},
+                            yaxis: {title: 'Count', rangemode: 'tozero', range: [0, maxY * 1.1]},
+                            showlegend: false,
+                        };
+
+                        Plotly.react(target, data, layout, {displayModeBar: false, responsive: true}).catch(() => {
+                            renderFallback(target, filteredAgg, baseAgg);
+                        });
+                    };
+
+                    const renderFallback = (el, filteredAgg, baseAgg) => {
+                        el.innerHTML = '';
+                        const wrapper = document.createElement('div');
+                        wrapper.className = 'column-chart fallback';
+                        const columns = document.createElement('div');
+                        columns.className = 'columns fallback';
+                        const labels = filteredAgg.labels.length ? filteredAgg.labels : baseAgg.labels;
+                        const baseCountsMap = new Map((baseAgg.labels || []).map((l, i) => [l, { count: baseAgg.counts[i], percent: baseAgg.percents[i] }]));
+                        labels.forEach((label, idx) => {
+                            const col = document.createElement('div');
+                            col.className = 'column';
+                            const backgroundVal = baseCountsMap.get(label);
+                            if (backgroundVal && backgroundVal.count) {
+                                const ghost = document.createElement('div');
+                                ghost.className = 'column-bar';
+                                ghost.style.opacity = 0.25;
+                                const ghostPercent = parseFloat(backgroundVal.percent) || 0;
+                                ghost.style.height = `${Math.max(ghostPercent, 2)}%`;
+                                ghost.title = `Total ${label}: ${backgroundVal.count} (${backgroundVal.percent}%)`;
+                                col.appendChild(ghost);
+                            }
+                            const bar = document.createElement('div');
+                            bar.className = 'column-bar';
+                            const percentNum = parseFloat(filteredAgg.percents[idx]) || 0;
+                            bar.style.height = `${Math.max(percentNum, 2)}%`;
+                            bar.title = `${label}: ${filteredAgg.counts[idx]} (${filteredAgg.percents[idx]}%)`;
+                            col.appendChild(bar);
+                            const lab = document.createElement('div');
+                            lab.className = 'column-label';
+                            lab.textContent = label;
+                            col.appendChild(lab);
+                            const val = document.createElement('div');
+                            val.className = 'column-value';
+                            val.textContent = `${filteredAgg.counts[idx]} (${filteredAgg.percents[idx]}%)`;
+                            col.appendChild(val);
+                            columns.appendChild(col);
+                        });
+                        wrapper.appendChild(columns);
+                        el.appendChild(wrapper);
+                    };
+
+                    selector.addEventListener('change', (event) => {
+                        showChart(event.target.value);
+                    });
+
+                    showChart(selector.value);
+                })();
+            </script>
+        {% else %}
+            <div class="muted">No data available.</div>
+        {% endif %}
+    </section>
+
+    <section class="card stack">
+        <h2>Data management</h2>
+        <p class="muted">Deletes all attempts/answers permanently.</p>
+        <form method="post">
+            {% csrf_token %}
+            <input type="hidden" name="action" value="delete_all">
+            <div class="actions">
+                <button type="submit" style="background:linear-gradient(90deg, #f43f5e, #fb7185);">Delete all data</button>
+            </div>
+        </form>
+    </section>
+</div>
+</body>
+</html>
